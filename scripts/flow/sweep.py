@@ -15,6 +15,19 @@ GROUPS = [
     ("hold", "挂起 hold", "负责人决定何时放行"),
 ]
 
+# 参数白名单：未识别参数一律拒绝，避免静默回退成文本被下游当 JSON 解析
+KNOWN_FLAGS = ("--json",)
+
+def parse_flags(argv):
+    unknown = [a for a in argv if a not in KNOWN_FLAGS]
+    if unknown:
+        sys.stderr.write(
+            "sweep.py: 未知参数 %s\n用法: python3 scripts/flow/sweep.py [--json]\n"
+            % " ".join(unknown)
+        )
+        raise SystemExit(2)
+    return "--json" in argv
+
 def collect(issues):
     """按状态分桶。hold 是叠加标记：挂了 hold 的票同时出现在原状态桶和 hold 桶。"""
     buckets = {k: [] for k, _, _ in GROUPS}
@@ -22,7 +35,8 @@ def collect(issues):
         if "pull_request" in i: continue
         names = [l["name"] for l in i["labels"]]
         item = {"number": i["number"], "title": i["title"],
-                "url": i["html_url"], "labels": names}
+                "url": i["html_url"], "labels": names,
+                "held": "hold" in names}
         if "hold" in names: buckets["hold"].append(item)
         if "status/triage" in names: buckets["triage"].append(item)
         elif "status/ready" in names: buckets["ready"].append(item)
@@ -32,7 +46,7 @@ def collect(issues):
     return buckets
 
 def main():
-    as_json = "--json" in sys.argv[1:]
+    as_json = parse_flags(sys.argv[1:])
     o, r = repo()
     issues = api("GET", f"repos/{o}/{r}/issues?state=open&per_page=100")
     buckets = collect(issues)

@@ -1,31 +1,59 @@
 #!/usr/bin/env python3
-"""每日扫票：只读，按状态分组打印。用法：python3 scripts/flow/sweep.py"""
-import os, sys
+"""每日扫票：只读，按状态分组打印。用法：python3 scripts/flow/sweep.py [--json]"""
+import json, os, sys
+from datetime import datetime, timezone
 sys.path.insert(0, os.path.dirname(__file__))
 from lib import repo, api
 
-def main():
-    o, r = repo()
-    issues = api("GET", f"repos/{o}/{r}/issues?state=open&per_page=100")
-    triage, ready, doing, verify, merge, hold = [], [], [], [], [], []
+# key, 中文标题, 文本模式的提示语
+GROUPS = [
+    ("triage", "待分诊", "补 type/severity、写验收、打 ready+hold"),
+    ("ready", "待领取", "负责人摘 hold 后由开发 claim"),
+    ("doing", "开发中", ""),
+    ("verify", "待验收", "交给另一个 Agent 独立验收"),
+    ("merge", "待合并", "跑 gate，须 owner 确认"),
+    ("hold", "挂起 hold", "负责人决定何时放行"),
+]
+
+def collect(issues):
+    """按状态分桶。hold 是叠加标记：挂了 hold 的票同时出现在原状态桶和 hold 桶。"""
+    buckets = {k: [] for k, _, _ in GROUPS}
     for i in issues:
         if "pull_request" in i: continue
         names = [l["name"] for l in i["labels"]]
-        row = f"#{i['number']} {i['title']}"
-        if "hold" in names: hold.append(row)
-        if "status/triage" in names: triage.append(row)
-        elif "status/ready" in names: ready.append(row)
-        elif "status/doing" in names: doing.append(row)
-        elif "status/verify" in names: verify.append(row)
-        elif "status/merge" in names: merge.append(row)
-    def dump(title, rows, hint=""):
-        print(f"\n{title}（{len(rows)}）" + (f" — {hint}" if hint else ""))
-        for x in rows: print("  " + x)
-    dump("待分诊", triage, "补 type/severity、写验收、打 ready+hold")
-    dump("待领取", ready, "负责人摘 hold 后由开发 claim")
-    dump("开发中", doing)
-    dump("待验收", verify, "交给另一个 Agent 独立验收")
-    dump("待合并", merge, "跑 gate，须 owner 确认")
-    dump("挂起 hold", hold, "负责人决定何时放行")
+        item = {"number": i["number"], "title": i["title"],
+                "url": i["html_url"], "labels": names}
+        if "hold" in names: buckets["hold"].append(item)
+        if "status/triage" in names: buckets["triage"].append(item)
+        elif "status/ready" in names: buckets["ready"].append(item)
+        elif "status/doing" in names: buckets["doing"].append(item)
+        elif "status/verify" in names: buckets["verify"].append(item)
+        elif "status/merge" in names: buckets["merge"].append(item)
+    return buckets
+
+def main():
+    as_json = "--json" in sys.argv[1:]
+    o, r = repo()
+    issues = api("GET", f"repos/{o}/{r}/issues?state=open&per_page=100")
+    buckets = collect(issues)
+
+    if as_json:
+        # --json 模式：stdout 只允许出现这一行 JSON
+        payload = {
+            "repo": f"{o}/{r}",
+            "generated_at": datetime.now(timezone.utc).replace(microsecond=0)
+                            .isoformat().replace("+00:00", "Z"),
+            "groups": [
+                {"key": k, "title": t, "items": buckets[k]}
+                for k, t, _ in GROUPS
+            ],
+        }
+        print(json.dumps(payload, ensure_ascii=False))
+        return
+
+    for k, t, hint in GROUPS:
+        print(f"\n{t}（{len(buckets[k])}）" + (f" — {hint}" if hint else ""))
+        for it in buckets[k]:
+            print(f"  #{it['number']} {it['title']}")
 
 if __name__ == "__main__": main()

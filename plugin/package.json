@@ -1,0 +1,38 @@
+{
+  "name": "@local/rd-board",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "研发看板：侧边栏一级入口，六组票 + 开放 PR，数据实时取自 sweep.py --json。",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "board.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.0 <5.0.0-0",
+    "@deepseek-ai/schemastery": ">=3.18.0 <4.0.0-0"
+  }
+}

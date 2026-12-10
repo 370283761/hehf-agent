@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "R&D board",
+    "description": "Six ticket groups and open pull requests, read live from sweep.py --json."
+  }
+}

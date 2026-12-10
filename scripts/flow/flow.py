@@ -25,6 +25,13 @@ def main():
     elif cmd == "ready": set_status(n,o,r,"ready",hold)
     elif cmd == "verify": set_status(n,o,r,"verify")
     elif cmd == "merge": set_status(n,o,r,"merge",hold)
+
+    elif cmd == "pr":
+        import subprocess
+        title = sys.argv[3] if len(sys.argv) > 3 else f"PR for #{n}"
+        out = subprocess.run(["gh","pr","create","--repo",f"{o}/{r}","--base","master",
+            "--title",title,"--body",f"Closes #{n}"],capture_output=True,text=True)
+        print(out.stdout.strip() or out.stderr.strip())
     elif cmd == "close":
         set_status(n,o,r,"done"); api("PATCH", f"repos/{o}/{r}/issues/{n}", {"state":"closed"}); print("closed")
     else: raise SystemExit(__doc__)

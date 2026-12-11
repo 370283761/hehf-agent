@@ -19,6 +19,15 @@ export const PR_ARGS = [
   '--json', 'number,title,headRefName,baseRefName,isDraft'
 ]
 
+/**
+ * 「最近完成」：独立查询已关闭的票，不改 sweep.py 的语义（它只报未办事项）。
+ * 与主查询并行发；失败只降级本区块。
+ */
+export const CLOSED_ARGS = [
+  'issue', 'list', '--state', 'closed', '--limit', '100',
+  '--json', 'number,title,closedAt,url'
+]
+
 /** 跑一个子进程；永不 reject。 */
 export function run(cmd, args, { cwd, timeoutMs = 20000, env }) {
   return new Promise((resolve) => {
@@ -108,7 +117,12 @@ export async function loadBoard(config = {}, overrideRepoDir = '') {
   const sweepCommand = `${pythonBin} ${SWEEP_ARGS.join(' ')}`
 
   const env = config.env ? { ...process.env, ...config.env } : undefined
-  const sweep = await run(pythonBin, SWEEP_ARGS, { cwd: repoDir, timeoutMs, env })
+  // 三条取数并发：主干（sweep）、开放 PR、最近完成。后两条失败只降级各自区块。
+  const [sweep, prRun, closedRun] = await Promise.all([
+    run(pythonBin, SWEEP_ARGS, { cwd: repoDir, timeoutMs, env }),
+    run(ghBin, PR_ARGS, { cwd: repoDir, timeoutMs, env }),
+    run(ghBin, CLOSED_ARGS, { cwd: repoDir, timeoutMs, env })
+  ])
 
   if (sweep.notFound) {
     return fail('python-missing', `找不到 ${pythonBin}，看板需要本地 Python 跑 sweep.py`, {
@@ -165,7 +179,6 @@ export async function loadBoard(config = {}, overrideRepoDir = '') {
   }
 
   // PR 面板是增强项：gh 缺失/未登录/401 只降级，不影响六组票。
-  const prRun = await run(ghBin, PR_ARGS, { cwd: repoDir, timeoutMs, env })
   let prs = []
   let prError = null
   if (prRun.notFound) {
@@ -185,6 +198,30 @@ export async function loadBoard(config = {}, overrideRepoDir = '') {
     }
   }
 
+  // 「最近完成」同样是增强项：失败只让该区块显示「读取失败」。
+  let closed = []
+  let closedError = null
+  if (closedRun.notFound) {
+    closedError = '未找到 gh 命令'
+  } else if (closedRun.timedOut) {
+    closedError = `读取超时（>${timeoutMs >= 1000 ? Math.round(timeoutMs / 1000) + 's' : timeoutMs + 'ms'}）`
+  } else if (closedRun.code !== 0) {
+    const combined = `${closedRun.stderr}\n${closedRun.stdout}`
+    closedError = looksLikeAuth(combined) ? 'GitHub 认证失败（401）' : `gh 退出码 ${closedRun.code}`
+  } else {
+    try {
+      const parsed = JSON.parse(closedRun.stdout)
+      // gh issue list 默认按「创建时间」排序；「最近完成」要的是关闭时间。
+      // 查询阶段已按创建时间截断，所以查询放宽到 100 条，再本地按 closedAt 降序取前 10。
+      closed = (Array.isArray(parsed) ? parsed : [])
+        .slice()
+        .sort((a, b) => String(b.closedAt || '').localeCompare(String(a.closedAt || '')))
+        .slice(0, 10)
+    } catch (error) {
+      closedError = `输出解析失败（${error.message}）`
+    }
+  }
+
   return {
     ok: true,
     repo: data.repo,
@@ -192,6 +229,8 @@ export async function loadBoard(config = {}, overrideRepoDir = '') {
     groups: Array.isArray(data.groups) ? data.groups : [],
     prs,
     prError,
+    closed,
+    closedError,
     repoDir,
     fetchedAt: new Date().toISOString(),
     timings: { sweepMs: sweep.ms, prMs: prRun.ms }

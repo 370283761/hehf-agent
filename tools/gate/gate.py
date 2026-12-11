@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""合并门：八条判据（GitHub）。用法：python3 tools/gate/gate.py <pr号>
+"""合并门：九条判据（GitHub）。用法：python3 tools/gate/gate.py <pr号>
 
 判据：HOLD / NO_TICKET / RISK_UNKNOWN / BRANCH_REJECT / NO_CLEARED / STALE_CLEARED
       / CI_NOT_GREEN / NO_ANALYSIS / OUTDATED
@@ -54,6 +54,6 @@ def main():
     if pr["base"]["sha"] != master_sha:
         reject("OUTDATED", f"PR base {pr['base']['sha'][:7]} != master {master_sha[:7]}")
 
-    print(f"PASS: PR #{n} 八条判据全过")
+    print(f"PASS: PR #{n} 九条判据全过")
 
 if __name__ == "__main__": main()

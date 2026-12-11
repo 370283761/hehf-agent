@@ -76,6 +76,14 @@ def main():
     if "hold" in labels: reject("HOLD", f"#{num} 上还有 hold")
     if "wontfix" in labels: reject("NO_TICKET", "票已 wontfix")
 
+    # CI：无检查显式跳过
+    checks = api("GET", f"repos/{o}/{r}/commits/{head}/check-runs")
+    if checks.get("total_count", 0) == 0:
+        print("CI: 未配置检查，跳过")
+    else:
+        bad = [c for c in checks.get("check_runs", []) if c.get("conclusion") not in ("success", "neutral", "skipped", None)]
+        if bad: reject("CI_NOT_GREEN", f"{len(bad)} 个检查未通过")
+
     comments = api("GET", f"repos/{o}/{r}/issues/{num}/comments")
     cleared = [c for c in comments if re.search(r"cleared-for:\s*([0-9a-f]{7,40})", c.get("body") or "", re.I)]
     if not cleared: reject("NO_CLEARED", "需要 cleared-for: <head sha> 评论")
@@ -85,14 +93,6 @@ def main():
     # 分析评论：必须早于 PR 创建
     has_analysis = any(len((c.get("body") or "")) >= 40 and c["created_at"] < created for c in comments)
     if not has_analysis: reject("NO_ANALYSIS", "票上没有早于 PR 创建的分析评论（≥40 字）")
-
-    # CI：无检查显式跳过
-    checks = api("GET", f"repos/{o}/{r}/commits/{head}/check-runs")
-    if checks.get("total_count", 0) == 0:
-        print("CI: 未配置检查，跳过")
-    else:
-        bad = [c for c in checks.get("check_runs", []) if c.get("conclusion") not in ("success", "neutral", "skipped", None)]
-        if bad: reject("CI_NOT_GREEN", f"{len(bad)} 个检查未通过")
 
     # 基于最新 master
     master_sha = api("GET", f"repos/{o}/{r}/branches/master")["commit"]["sha"]

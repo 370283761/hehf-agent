@@ -24,7 +24,7 @@ export const PR_ARGS = [
  * 与主查询并行发；失败只降级本区块。
  */
 export const CLOSED_ARGS = [
-  'issue', 'list', '--state', 'closed', '--limit', '10',
+  'issue', 'list', '--state', 'closed', '--limit', '100',
   '--json', 'number,title,closedAt,url'
 ]
 
@@ -211,7 +211,12 @@ export async function loadBoard(config = {}, overrideRepoDir = '') {
   } else {
     try {
       const parsed = JSON.parse(closedRun.stdout)
-      closed = (Array.isArray(parsed) ? parsed : []).slice(0, 10)
+      // gh issue list 默认按「创建时间」排序；「最近完成」要的是关闭时间。
+      // 查询阶段已按创建时间截断，所以查询放宽到 100 条，再本地按 closedAt 降序取前 10。
+      closed = (Array.isArray(parsed) ? parsed : [])
+        .slice()
+        .sort((a, b) => String(b.closedAt || '').localeCompare(String(a.closedAt || '')))
+        .slice(0, 10)
     } catch (error) {
       closedError = `输出解析失败（${error.message}）`
     }

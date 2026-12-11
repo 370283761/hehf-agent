@@ -84,6 +84,17 @@ window.__ModuleLoader__.load({
 .rdb-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
 .rdb-btn:disabled { opacity: .55; cursor: default; }
 .rdb-block { min-width: 0; }
+.rdb-block-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.rdb-block-head .rdb-block-title { margin: 0; }
+.rdb-legend {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0;
+  font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit);
+}
+.rdb-legend-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rdb-legend-dot { width: 8px; height: 8px; border-radius: 2px; flex: 0 0 auto; display: inline-block; }
+.rdb-legend-dot.is-warn { background: var(--dsw-alias-state-warn-primary, #d69e2e); }
+.rdb-legend-dot.is-business { background: var(--dsw-alias-state-business-primary, #1f6feb); }
+.rdb-legend-dot.is-success { background: var(--dsw-alias-state-success-primary, #2f9e44); }
 [data-board-section="action"] { margin-top: 10px; }
 [data-board-section="passive"] { margin-top: 16px; }
 .rdb-block-title {
@@ -144,11 +155,24 @@ window.__ModuleLoader__.load({
 }
 .rdb-passive-items {
   min-width: 0; flex: 1 1 auto; font-size: var(--rdb-fs-base);
-  color: var(--dsw-alias-label-secondary, inherit);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; flex-wrap: wrap; gap: 2px 12px;
 }
-.rdb-passive-items a { color: inherit; text-decoration: none; }
-.rdb-passive-items a:hover { text-decoration: underline; }
+.rdb-passive-item {
+  min-width: 0; max-width: 26em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  color: var(--dsw-alias-label-secondary, inherit); text-decoration: none;
+}
+.rdb-passive-item:hover { text-decoration: underline; }
+.rdb-passive-num { color: var(--dsw-alias-label-tertiary, inherit); font-variant-numeric: tabular-nums; }
+.rdb-closed { display: flex; flex-direction: column; min-width: 0; }
+.rdb-closed-row {
+  display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  padding: 4px 2px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16));
+}
+.rdb-closed-date {
+  flex: 0 0 auto; font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit);
+  font-variant-numeric: tabular-nums;
+}
 .rdb-banner {
   box-sizing: border-box; min-width: 0; margin-top: 8px; padding: 7px 12px; border-radius: 8px;
   border: 1px solid var(--dsw-alias-state-warn-primary, #d69e2e);
@@ -249,6 +273,13 @@ window.__ModuleLoader__.load({
       return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
     }
 
+    function fmtDate(iso) {
+      if (!iso) return '—'
+      const d = new Date(iso)
+      if (Number.isNaN(d.getTime())) return String(iso)
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    }
+
     function elapsed() {
       try {
         return Math.round(performance.now())
@@ -331,13 +362,33 @@ window.__ModuleLoader__.load({
     }
 
     function PassiveRow(group) {
-      const numbers = group.items.map((item) => `#${item.number}`).join(' ')
       return h(
         'div',
         { className: 'rdb-passive-row', key: group.key, 'data-bucket': group.key },
         h('span', { className: 'rdb-passive-title' }, group.title),
         h('span', { className: 'rdb-passive-count' }, group.items.length),
-        h('span', { className: 'rdb-passive-items' }, numbers || '—')
+        h(
+          'span',
+          { className: 'rdb-passive-items' },
+          group.items.length === 0
+            ? '—'
+            : group.items.map((item) =>
+                h(
+                  'a',
+                  {
+                    className: 'rdb-passive-item',
+                    key: item.number,
+                    href: item.url || '#',
+                    target: '_blank',
+                    rel: 'noreferrer',
+                    title: item.title || ''
+                  },
+                  h('span', { className: 'rdb-passive-num' }, `#${item.number}`),
+                  ' ',
+                  item.title || '(无标题)'
+                )
+              )
+        )
       )
     }
 
@@ -472,7 +523,18 @@ window.__ModuleLoader__.load({
           ? h(
               'section',
               { className: 'rdb-block', 'data-board-section': 'action' },
-              h('h2', { className: 'rdb-block-title' }, '需要你动手'),
+              h(
+                'div',
+                { className: 'rdb-block-head' },
+                h('h2', { className: 'rdb-block-title' }, '需要你动手'),
+                h(
+                  'div',
+                  { className: 'rdb-legend', 'aria-label': '图例' },
+                  h('span', { className: 'rdb-legend-item' }, h('i', { className: 'rdb-legend-dot is-warn' }), '待分诊：还没定级派单'),
+                  h('span', { className: 'rdb-legend-item' }, h('i', { className: 'rdb-legend-dot is-business' }), '待验收：做完了等人验'),
+                  h('span', { className: 'rdb-legend-item' }, h('i', { className: 'rdb-legend-dot is-success' }), '待合并：验过了等人合')
+                )
+              ),
               h('div', { className: 'rdb-action-grid' }, ACTION_KEYS.map((key) => ActionCard(pick(key))))
             )
           : null
@@ -517,6 +579,36 @@ window.__ModuleLoader__.load({
             )
           : null
 
+      const closedBlock =
+        hasData && !showFullError
+          ? h(
+              'section',
+              { className: 'rdb-block', 'data-board-section': 'closed' },
+              h('h2', { className: 'rdb-block-title' }, '最近完成'),
+              data && data.closedError
+                ? h('div', { className: 'rdb-empty' }, `读取失败（${data.closedError}）`)
+                : !data || !Array.isArray(data.closed) || data.closed.length === 0
+                  ? h('div', { className: 'rdb-empty' }, '无')
+                  : h(
+                      'div',
+                      { className: 'rdb-closed' },
+                      data.closed.map((item) =>
+                        h(
+                          'div',
+                          { className: 'rdb-closed-row', key: item.number },
+                          h('span', { className: 'rdb-num' }, `#${item.number}`),
+                          h(
+                            'a',
+                            { className: 'rdb-title', href: item.url || '#', target: '_blank', rel: 'noreferrer', title: item.title || '' },
+                            item.title || '(无标题)'
+                          ),
+                          h('span', { className: 'rdb-closed-date' }, fmtDate(item.closedAt))
+                        )
+                      )
+                    )
+            )
+          : null
+
       const status = state.status
       return h(
         'div',
@@ -536,7 +628,8 @@ window.__ModuleLoader__.load({
           fullError,
           actionBlock,
           passiveBlock,
-          prBlock
+          prBlock,
+          closedBlock
         )
       )
     }

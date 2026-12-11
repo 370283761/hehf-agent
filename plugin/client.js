@@ -4,7 +4,11 @@
  * 官方依据：dsh-plugin-kit/references/ui-plugin.md
  *  - window.__ModuleLoader__.load({ id }) 的 id 必须与 package.json 的 name 逐字一致。
  *  - 通过 ctx.slots.inject(ownerKey, () => ctx.slots.register(...)) 注册。
- *  - 不 require 任何宿主 Client 包（primitives 等）；控件自己写，样式只用 --dsw-alias-* token。
+ *  - 不 require 任何宿主 Client 包（primitives 等）；样式只用 --dsw-alias-* token。
+ *
+ * #20 重排：按「要不要人动手」分两块——
+ *  上块三张大卡片（待验收 / 待合并 / 待分诊），下块三行紧凑列表（待领取 / 开发中 / 挂起 hold）。
+ *  字号收成三个 token，整个面板只有一层滚动。
  */
 window.__ModuleLoader__.load({
   id: '@local/rd-board',
@@ -19,41 +23,59 @@ window.__ModuleLoader__.load({
     /** 侧边栏图标与主面板必须引用同一个值（A9.7）。 */
     const PANEL_ID = 'rd-board'
 
-    /** 默认展开：Chief 每天 9:30 只看「待分诊 + 挂起 hold」；其余点一次即可。 */
-    const DEFAULT_OPEN = { triage: true, hold: true }
+    /** 上块：需要人动手的三桶，顺序即展示顺序。 */
+    const ACTION_KEYS = ['verify', 'merge', 'triage']
+    /** 下块：只需知道、不用人动手的三桶。 */
+    const PASSIVE_KEYS = ['ready', 'doing', 'hold']
+    /** 数据里缺某个桶时的兜底标题；正常情况一律用 JSON 里的 title。 */
+    const FALLBACK_TITLE = {
+      triage: '待分诊',
+      ready: '待领取',
+      doing: '开发中',
+      verify: '待验收',
+      merge: '待合并',
+      hold: '挂起 hold'
+    }
 
     const CSS = `
 .rdb-root {
+  --rdb-fs-base: 14px;
+  --rdb-fs-title: 15px;
+  --rdb-fs-metric: 20px;
+  --rdb-search-w: 150px;
   container-type: inline-size;
   box-sizing: border-box;
   width: 100%; min-width: 0; height: 100%; min-height: 0;
   overflow-y: auto; overflow-x: hidden;
   background: var(--dsw-alias-bg-base, transparent);
   color: var(--dsw-alias-label-primary, inherit);
-  font-size: 13px; line-height: 1.45;
+  font-size: var(--rdb-fs-base);
+  line-height: 1.5;
 }
 .rdb-inner {
-  box-sizing: border-box; min-width: 0; min-height: 100%;
-  padding: 12px 14px 20px; display: flex; flex-direction: column; gap: 10px;
+  box-sizing: border-box; min-width: 0;
+  padding: 14px 16px 24px;
+  display: flex; flex-direction: column; gap: 6px;
 }
-.rdb-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; }
-.rdb-h1 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.35; white-space: nowrap; flex: 0 0 auto; }
-.rdb-sub {
-  min-width: 0; flex: 1 1 160px; font-size: 12px;
-  color: var(--dsw-alias-label-tertiary, inherit); opacity: .9;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.rdb-top {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0;
 }
-.rdb-controls { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; max-width: 100%; }
-.rdb-input {
-  box-sizing: border-box; min-width: 0; width: 270px; max-width: 100%;
-  padding: 5px 8px; font: inherit; font-size: 12px;
+.rdb-h1 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.35; white-space: nowrap; }
+.rdb-updated {
+  font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+}
+.rdb-top-right { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rdb-search {
+  box-sizing: border-box; width: var(--rdb-search-w); max-width: 100%;
+  padding: 4px 8px; font-family: inherit; font-size: var(--rdb-fs-base);
   color: var(--dsw-alias-label-primary, inherit);
   background: var(--dsw-alias-bg-layer-2, transparent);
   border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.3));
   border-radius: 7px;
 }
 .rdb-btn {
-  flex: 0 0 auto; padding: 5px 11px; font: inherit; font-size: 12px;
+  padding: 4px 12px; font-family: inherit; font-size: var(--rdb-fs-base);
   color: var(--dsw-alias-label-primary, inherit);
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l3, rgba(127,127,127,.35));
@@ -61,92 +83,109 @@ window.__ModuleLoader__.load({
 }
 .rdb-btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
 .rdb-btn:disabled { opacity: .55; cursor: default; }
-.rdb-counts { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.rdb-chip {
-  display: flex; align-items: baseline; gap: 6px; min-width: 0;
-  padding: 4px 9px; border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.25));
-  background: var(--dsw-alias-bg-layer-1, transparent);
+.rdb-block { min-width: 0; }
+[data-board-section="action"] { margin-top: 10px; }
+[data-board-section="passive"] { margin-top: 16px; }
+.rdb-block-title {
+  margin: 0 0 8px; font-size: var(--rdb-fs-title); font-weight: 650; line-height: 1.35;
 }
-.rdb-chip-n { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; }
-.rdb-chip-t {
-  font-size: 12px; color: var(--dsw-alias-label-secondary, inherit);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 8em;
-}
-.rdb-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; min-width: 0; align-items: start; }
-.rdb-card {
-  box-sizing: border-box; min-width: 0; display: flex; flex-direction: column; gap: 6px;
-  padding: 8px 10px; border-radius: 10px;
+.rdb-action-grid { display: flex; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.rdb-action {
+  box-sizing: border-box; flex: 1 1 300px; min-width: 300px;
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 12px; border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l2, rgba(127,127,127,.22));
+  border-left: 3px solid var(--rdb-accent, transparent);
   background: var(--dsw-alias-bg-layer-1, transparent);
 }
-.rdb-card-head {
-  display: flex; align-items: baseline; gap: 6px; min-width: 0; width: 100%;
-  background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit;
-  cursor: pointer; text-align: left;
+.rdb-action[data-bucket="triage"] { --rdb-accent: var(--dsw-alias-state-warn-primary, #d69e2e); }
+.rdb-action[data-bucket="verify"] { --rdb-accent: var(--dsw-alias-state-business-primary, #1f6feb); }
+.rdb-action[data-bucket="merge"] { --rdb-accent: var(--dsw-alias-state-success-primary, #2f9e44); }
+.rdb-action.is-zero { opacity: .55; }
+.rdb-action-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+.rdb-action-title {
+  margin: 0; font-size: var(--rdb-fs-title); font-weight: 650; line-height: 1.35;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
-.rdb-caret { flex: 0 0 auto; font-size: 11px; color: var(--dsw-alias-label-tertiary, inherit); }
-.rdb-card-title {
-  margin: 0; font-size: 13px; font-weight: 650; line-height: 1.35;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto;
+.rdb-metric {
+  flex: 0 0 auto; font-size: var(--rdb-fs-metric); font-weight: 650; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
 }
-.rdb-count { flex: 0 0 auto; font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit); font-variant-numeric: tabular-nums; }
-.rdb-items {
-  list-style: none; margin: 0; padding: 0; min-width: 0;
-  display: flex; flex-direction: column; gap: 5px; max-height: 60vh; overflow-y: auto;
+.rdb-zero { font-size: var(--rdb-fs-base); color: var(--dsw-alias-label-tertiary, inherit); }
+.rdb-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rdb-item { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.rdb-num {
+  flex: 0 0 auto; font-size: var(--rdb-fs-base);
+  color: var(--dsw-alias-label-tertiary, inherit); font-variant-numeric: tabular-nums;
 }
-.rdb-card:not(.is-open) .rdb-items { max-height: 0; overflow: hidden; }
-.rdb-item { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
-.rdb-num { flex: 0 0 auto; font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit); font-variant-numeric: tabular-nums; }
 .rdb-title {
-  min-width: 0; flex: 1 1 auto; font-size: 13px; line-height: 1.4;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  text-decoration: none; color: var(--dsw-alias-label-primary, inherit);
+  min-width: 0; flex: 1 1 auto; font-size: var(--rdb-fs-base); line-height: 1.45;
+  color: var(--dsw-alias-label-primary, inherit); text-decoration: none;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .rdb-title:hover { text-decoration: underline; }
 .rdb-badge {
-  flex: 0 0 auto; font-size: 11px; line-height: 1.3; padding: 1px 6px; border-radius: 999px;
+  flex: 0 0 auto; font-size: 12px; line-height: 1.3; padding: 1px 6px; border-radius: 999px;
   border: 1px solid var(--dsw-alias-state-error-primary, #d9534f);
   color: var(--dsw-alias-state-error-primary, #d9534f); white-space: nowrap;
 }
-.rdb-empty { font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit); }
+.rdb-passive-list { display: flex; flex-direction: column; min-width: 0; }
+.rdb-passive-row[data-bucket="ready"] { order: 1; }
+.rdb-passive-row[data-bucket="doing"] { order: 2; }
+.rdb-passive-row[data-bucket="hold"] { order: 3; }
+.rdb-passive-row {
+  display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  padding: 5px 2px; border-top: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16));
+}
+.rdb-passive-title { flex: 0 0 auto; font-size: var(--rdb-fs-base); font-weight: 600; white-space: nowrap; }
+.rdb-passive-count {
+  flex: 0 0 auto; font-size: var(--rdb-fs-base); color: var(--dsw-alias-label-tertiary, inherit);
+  font-variant-numeric: tabular-nums;
+}
+.rdb-passive-items {
+  min-width: 0; flex: 1 1 auto; font-size: var(--rdb-fs-base);
+  color: var(--dsw-alias-label-secondary, inherit);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rdb-passive-items a { color: inherit; text-decoration: none; }
+.rdb-passive-items a:hover { text-decoration: underline; }
 .rdb-banner {
-  box-sizing: border-box; min-width: 0; padding: 8px 12px; border-radius: 8px;
+  box-sizing: border-box; min-width: 0; margin-top: 8px; padding: 7px 12px; border-radius: 8px;
   border: 1px solid var(--dsw-alias-state-warn-primary, #d69e2e);
-  color: var(--dsw-alias-label-primary, inherit);
-  font-size: 12px; line-height: 1.5;
+  font-size: var(--rdb-fs-base); line-height: 1.5;
 }
 .rdb-error {
-  box-sizing: border-box; min-width: 0; flex: 1 1 auto;
+  box-sizing: border-box; min-width: 0; margin-top: 10px;
   border: 1px solid var(--dsw-alias-state-error-primary, #d9534f);
   border-radius: 10px; padding: 14px 16px;
   display: flex; flex-direction: column; gap: 8px;
 }
-.rdb-error-title { font-size: 14px; font-weight: 650; margin: 0; line-height: 1.35; color: var(--dsw-alias-state-error-primary, #d9534f); }
-.rdb-error-msg { font-size: 12px; line-height: 1.55; word-break: break-word; }
+.rdb-error-title {
+  margin: 0; font-size: var(--rdb-fs-title); font-weight: 650; line-height: 1.35;
+  color: var(--dsw-alias-state-error-primary, #d9534f);
+}
+.rdb-error-msg { font-size: var(--rdb-fs-base); line-height: 1.55; word-break: break-word; }
 .rdb-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
   line-height: 1.5; word-break: break-all; color: var(--dsw-alias-label-secondary, inherit);
 }
-.rdb-log { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
-  color: var(--dsw-alias-label-tertiary, inherit); }
-.rdb-prs { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.rdb-pr { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.rdb-log {
+  margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  color: var(--dsw-alias-label-tertiary, inherit);
+}
+.rdb-empty { font-size: var(--rdb-fs-base); color: var(--dsw-alias-label-tertiary, inherit); }
+.rdb-prs { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin-top: 4px; }
+.rdb-pr { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .rdb-branch {
-  flex: 0 0 auto; max-width: 45%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px; color: var(--dsw-alias-label-tertiary, inherit);
+  flex: 0 0 auto; max-width: 42%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px; color: var(--dsw-alias-label-tertiary, inherit);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-@container (max-width: 1023px) {
-  .rdb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container (max-width: 767px) {
-  .rdb-grid { grid-template-columns: minmax(0, 1fr); }
-  .rdb-input { width: 100%; }
-  .rdb-controls { flex: 1 1 100%; }
-  .rdb-card { padding: 6px 10px; }
-  .rdb-card-head { position: sticky; top: 0; z-index: 1; background: var(--dsw-alias-bg-layer-1, transparent); }
+@container (max-width: 640px) {
+  .rdb-action { flex-basis: 100%; min-width: 0; }
+  .rdb-search { width: 100%; }
+  .rdb-top-right { flex: 1 1 100%; margin-left: 0; }
 }
 `
 
@@ -236,7 +275,7 @@ window.__ModuleLoader__.load({
       parse: '扫票脚本出错'
     }
 
-    /* ───────────────────────── 侧边栏图标 ───────────────────────── */
+    /* ───────────────────────── 侧边栏图标（未改） ───────────────────────── */
 
     function BoardIcon(props) {
       const size = Number(props && props.size) > 0 ? Number(props.size) : 16
@@ -256,13 +295,58 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /* ───────────────────────── 渲染片段 ───────────────────────── */
+
+    function IssueList(items) {
+      return h(
+        'ul',
+        { className: 'rdb-items' },
+        items.map((item) =>
+          h(
+            'li',
+            { className: 'rdb-item', key: item.number },
+            h('span', { className: 'rdb-num' }, `#${item.number}`),
+            h('a', { className: 'rdb-title', href: item.url || '#', target: '_blank', rel: 'noreferrer', title: item.title || '' }, item.title || '(无标题)'),
+            item.held ? h('span', { className: 'rdb-badge' }, 'hold') : null
+          )
+        )
+      )
+    }
+
+    function ActionCard(group) {
+      const count = group.items.length
+      return h(
+        'article',
+        { className: 'rdb-action' + (count === 0 ? ' is-zero' : ''), key: group.key, 'data-bucket': group.key },
+        h(
+          'div',
+          { className: 'rdb-action-head' },
+          h('h3', { className: 'rdb-action-title', title: group.title }, group.title),
+          h('span', { className: 'rdb-metric' }, count)
+        ),
+        count === 0
+          ? h('div', { className: 'rdb-zero' }, '0 · 无')
+          : IssueList(group.items)
+      )
+    }
+
+    function PassiveRow(group) {
+      const numbers = group.items.map((item) => `#${item.number}`).join(' ')
+      return h(
+        'div',
+        { className: 'rdb-passive-row', key: group.key, 'data-bucket': group.key },
+        h('span', { className: 'rdb-passive-title' }, group.title),
+        h('span', { className: 'rdb-passive-count' }, group.items.length),
+        h('span', { className: 'rdb-passive-items' }, numbers || '—')
+      )
+    }
+
     /* ───────────────────────── 主面板 ───────────────────────── */
 
     function BoardPanel() {
       const [repoDir, setRepoDir] = React.useState(() => readRepoDir())
       const [state, setState] = React.useState({ status: 'loading', data: null, error: null })
       const [log, setLog] = React.useState([])
-      const [open, setOpen] = React.useState(DEFAULT_OPEN)
       const [slow, setSlow] = React.useState(false)
       const seqRef = React.useRef(0)
 
@@ -275,10 +359,7 @@ window.__ModuleLoader__.load({
         try {
           const data = await fetchBoard(dir)
           const ms = elapsed() - startedAt
-          setLog((prev) => [
-            ...prev.slice(-5),
-            { n, at: new Date().toISOString(), ok: Boolean(data && data.ok), ms, t: elapsed() }
-          ])
+          setLog((prev) => [...prev.slice(-5), { n, at: new Date().toISOString(), ok: Boolean(data && data.ok), ms, t: elapsed() }])
           if (data && data.ok) setState({ status: 'ready', data, error: null })
           else setState((prev) => ({ status: 'error', data: prev.data, error: data || { kind: 'internal', message: '无法读取仓库：服务端返回空响应' } }))
         } catch (error) {
@@ -313,9 +394,10 @@ window.__ModuleLoader__.load({
 
       const data = state.data
       const columns = data ? columnsFromGroups(data.groups) : []
+      const byKey = new Map(columns.map((group) => [group.key, group]))
+      const pick = (key) => byKey.get(key) || { key, title: FALLBACK_TITLE[key], items: [] }
       const prs = data && Array.isArray(data.prs) ? data.prs : []
       const issueNumbers = data ? boardNumbers(data.groups) : []
-      const total = columns.reduce((sum, group) => sum + group.items.length, 0)
       const loading = state.status === 'loading'
       const hasData = Boolean(data)
       const showFullError = !hasData && state.status === 'error'
@@ -324,25 +406,22 @@ window.__ModuleLoader__.load({
 
       const toolbar = h(
         'header',
-        { className: 'rdb-bar' },
+        { className: 'rdb-top' },
         h('h1', { className: 'rdb-h1' }, '研发看板'),
         h(
           'span',
-          { className: 'rdb-sub' },
-          hasData
-            ? `${data.repo || ''} · 更新于 ${fmtTime(data.generated_at || data.fetchedAt)}${showStale ? '（可能已过期）' : ''}`
-            : showFullError
-              ? '数据不可用'
-              : '正在读取…'
+          { className: 'rdb-updated' },
+          hasData ? `更新于 ${fmtTime(data.generated_at || data.fetchedAt)}${showStale ? '（可能已过期）' : ''}` : showFullError ? '数据不可用' : '正在读取…'
         ),
         h(
           'div',
-          { className: 'rdb-controls' },
+          { className: 'rdb-top-right' },
           h('input', {
-            className: 'rdb-input',
+            className: 'rdb-search',
             value: repoDir,
-            placeholder: '仓库目录（留空用默认配置）',
+            placeholder: '仓库目录',
             spellCheck: false,
+            title: '仓库目录（留空用默认配置）',
             onChange: (event) => setRepoDir(event.target.value),
             onKeyDown: (event) => {
               if (event.key === 'Enter') applyRepo()
@@ -372,11 +451,11 @@ window.__ModuleLoader__.load({
               ? h('div', { className: 'rdb-mono' }, `尝试过的命令：${state.error.command}${state.error.attemptedDir ? `（工作目录 ${state.error.attemptedDir}）` : ''}`)
               : null,
             state.error.raw ? h('div', { className: 'rdb-mono' }, `原始错误：${state.error.raw}`) : null,
-            h('div', { className: 'rdb-controls' }, h('button', { className: 'rdb-btn', type: 'button', onClick: retry }, '重试')),
+            h('div', { className: 'rdb-top-right' }, h('button', { className: 'rdb-btn', type: 'button', onClick: retry }, '重试')),
             h(
               'div',
               null,
-              h('div', { className: 'rdb-sub' }, `请求记录（最近 ${log.length} 次，页面未重载）`),
+              h('div', { className: 'rdb-updated' }, `请求记录（最近 ${log.length} 次，页面未重载）`),
               h(
                 'ul',
                 { className: 'rdb-log' },
@@ -388,75 +467,32 @@ window.__ModuleLoader__.load({
           )
         : null
 
-      const counts =
-        hasData && !showFullError
-          ? h(
-              'div',
-              { className: 'rdb-counts' },
-              columns.map((group) =>
-                h('div', { className: 'rdb-chip', key: group.key }, h('span', { className: 'rdb-chip-n' }, group.items.length), h('span', { className: 'rdb-chip-t' }, group.title))
-              ),
-              h('div', { className: 'rdb-chip', key: 'prs' }, h('span', { className: 'rdb-chip-n' }, prs.length), h('span', { className: 'rdb-chip-t' }, '开放 PR')),
-              total === 0 ? h('div', { className: 'rdb-empty' }, '暂无开放票') : null
-            )
-          : null
-
-      const grid =
-        hasData && !showFullError
-          ? h(
-              'div',
-              { className: 'rdb-grid' },
-              columns.map((group) =>
-                h(
-                  'section',
-                  {
-                    className: 'rdb-card' + (open[group.key] ? ' is-open' : ''),
-                    key: group.key,
-                    'data-group': group.key,
-                    'data-count': group.items.length
-                  },
-                  h(
-                    'button',
-                    {
-                      className: 'rdb-card-head',
-                      type: 'button',
-                      'aria-expanded': Boolean(open[group.key]),
-                      onClick: () => setOpen((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
-                    },
-                    h('span', { className: 'rdb-caret' }, open[group.key] ? '▾' : '▸'),
-                    h('h2', { className: 'rdb-card-title', title: group.title }, group.title),
-                    h('span', { className: 'rdb-count' }, group.items.length)
-                  ),
-                  group.items.length === 0
-                    ? h('div', { className: 'rdb-empty' }, '无')
-                    : h(
-                        'ul',
-                        { className: 'rdb-items' },
-                        group.items.map((item) =>
-                          h(
-                            'li',
-                            { className: 'rdb-item', key: `${group.key}-${item.number}` },
-                            h('span', { className: 'rdb-num' }, `#${item.number}`),
-                            h(
-                              'a',
-                              { className: 'rdb-title', href: item.url || '#', target: '_blank', rel: 'noreferrer', title: item.title || '' },
-                              item.title || '(无标题)'
-                            ),
-                            item.held ? h('span', { className: 'rdb-badge' }, 'hold') : null
-                          )
-                        )
-                      )
-                )
-              )
-            )
-          : null
-
-      const prPanel =
+      const actionBlock =
         hasData && !showFullError
           ? h(
               'section',
-              { className: 'rdb-card is-open', 'data-group': 'prs' },
-              h('div', { className: 'rdb-card-head' }, h('h2', { className: 'rdb-card-title' }, '开放 PR'), h('span', { className: 'rdb-count' }, prs.length)),
+              { className: 'rdb-block', 'data-board-section': 'action' },
+              h('h2', { className: 'rdb-block-title' }, '需要你动手'),
+              h('div', { className: 'rdb-action-grid' }, ACTION_KEYS.map((key) => ActionCard(pick(key))))
+            )
+          : null
+
+      const passiveBlock =
+        hasData && !showFullError
+          ? h(
+              'section',
+              { className: 'rdb-block', 'data-board-section': 'passive' },
+              h('h2', { className: 'rdb-block-title' }, '不需要你管'),
+              h('div', { className: 'rdb-passive-list' }, PASSIVE_KEYS.map((key) => PassiveRow(pick(key))))
+            )
+          : null
+
+      const prBlock =
+        hasData && !showFullError
+          ? h(
+              'section',
+              { className: 'rdb-block', 'data-board-section': 'prs' },
+              h('h2', { className: 'rdb-block-title' }, '开放 PR'),
               data && data.prError
                 ? h('div', { className: 'rdb-error-msg' }, String((data.prError && data.prError.message) || data.prError))
                 : prs.length === 0
@@ -469,7 +505,11 @@ window.__ModuleLoader__.load({
                           'div',
                           { className: 'rdb-pr', key: pr.number },
                           h('span', { className: 'rdb-num' }, `#${pr.number}`),
-                          h('a', { className: 'rdb-title', href: pr.url || '#', target: '_blank', rel: 'noreferrer', title: pr.title || '' }, pr.title || '(无标题)'),
+                          h(
+                            'a',
+                            { className: 'rdb-title', href: pr.url || '#', target: '_blank', rel: 'noreferrer', title: pr.title || '' },
+                            pr.title || '(无标题)'
+                          ),
                           h('span', { className: 'rdb-branch' }, `${pr.headRefName || '?'} → ${pr.baseRefName || '?'}`)
                         )
                       )
@@ -477,12 +517,13 @@ window.__ModuleLoader__.load({
             )
           : null
 
+      const status = state.status
       return h(
         'div',
         {
           className: 'rdb-root',
           'data-workbench-root': '',
-          'data-state': state.status,
+          'data-state': status,
           'data-issue-numbers': issueNumbers.join(',')
         },
         h(
@@ -493,9 +534,9 @@ window.__ModuleLoader__.load({
           loading && !hasData ? h('div', { className: 'rdb-empty' }, '正在读取…') : null,
           staleBanner,
           fullError,
-          counts,
-          grid,
-          prPanel
+          actionBlock,
+          passiveBlock,
+          prBlock
         )
       )
     }
@@ -504,10 +545,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('sidebar.panellist', () =>
-          ctx.slots.register(
-            { name: 'sidebar.panellist', id: PANEL_ID, order: 30, label: () => '研发看板' },
-            BoardIcon
-          )
+          ctx.slots.register({ name: 'sidebar.panellist', id: PANEL_ID, order: 30, label: () => '研发看板' }, BoardIcon)
         )
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID }, BoardPanel))
       },

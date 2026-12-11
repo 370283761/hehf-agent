@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "研发看板",
+    "description": "六组票与开放 PR，数据实时取自仓库内 sweep.py --json。"
+  }
+}

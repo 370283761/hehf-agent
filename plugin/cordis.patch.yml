@@ -1,0 +1,7 @@
+# bundle patch：插入一条 Host 行；`name` 必须是 npm 包名（不是路径）。
+# repoDir 指向 rd-agent 仓库根目录；换机器/换目录只改这一行（面板顶部也可临时覆盖）。
+- insert:
+    - id: rd-board
+      name: '@local/rd-board'
+      config:
+        repoDir: '/Users/depp/Library/Application Support/dsh-desktop/harness/bot/workspace/rd-agent'
